@@ -63,6 +63,8 @@ const SLOTS_SUBIDA = [
   { tipo: 'CIERRE',            icono: '🧾', titulo: 'Cierre',                          nota: 'Adjunta el cierre en imagen o PDF' },
   { tipo: 'GASTOS',            icono: '💸', titulo: 'Gastos',                          nota: 'Uber, aguas, transporte… puedes subir varios' },
   { tipo: 'PLANILLA',          icono: '👥', titulo: 'Planilla',                        nota: 'Se genera de los eventuales asignados; sube aquí la versión firmada' },
+  // Opcional: no cuenta en el checklist ni para el aviso de expediente completo
+  { tipo: 'OTRO',              icono: '📎', titulo: 'Otros documentos (opcional)',     nota: 'Cualquier documento adicional — puedes seleccionar varios a la vez' },
 ]
 
 // Vercel corta cualquier request de más de 4.5 MB antes de llegar a la API
@@ -243,6 +245,7 @@ export function ExpedienteDocumentos({ eventoId, puedeFirmar, basePath, volverHr
           return (
             <SlotDocumento key={slot.tipo} eventoId={eventoId} slot={slot}
               docs={slotDocs} onSubido={onSubido} onEliminado={onEliminado}
+              multiple={slot.tipo === 'OTRO'}
               extra={slot.tipo === 'PLANILLA' ? (
                 <Link href={`${basePath}/planilla`}
                   className="text-xs px-3 py-1.5 rounded-xl border-2 border-gray-200 text-gray-600 hover:border-gray-400 font-medium transition-all whitespace-nowrap">
@@ -420,23 +423,33 @@ function SeccionContrato({ eventoId, contrato, onChange, puedeFirmar }: {
 
 /* --------------------------- Slot de documento --------------------------- */
 
-function SlotDocumento({ eventoId, slot, docs, onSubido, onEliminado, extra }: {
+function SlotDocumento({ eventoId, slot, docs, onSubido, onEliminado, extra, multiple = false }: {
   eventoId: string
   slot: { tipo: string; icono: string; titulo: string; nota: string }
   docs: EventoDoc[]
   onSubido: (doc: EventoDoc) => void
   onEliminado: (docId: string) => void
   extra?: React.ReactNode
+  multiple?: boolean
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [subiendo, setSubiendo] = useState(false)
+  const [progreso, setProgreso] = useState('')
   const [error,    setError]    = useState('')
 
-  async function subir(file: File) {
+  // Sube uno por uno (cada request debe quedar bajo el límite de Vercel);
+  // si alguno falla, se siguen subiendo los demás y se listan los errores.
+  async function subir(files: File[]) {
     setSubiendo(true); setError('')
-    const { doc, error } = await subirDocumento(eventoId, slot.tipo, file)
-    if (doc) onSubido(doc); else setError(error ?? 'Error al subir')
-    setSubiendo(false)
+    const errores: string[] = []
+    for (let i = 0; i < files.length; i++) {
+      if (files.length > 1) setProgreso(`${i + 1}/${files.length}`)
+      const { doc, error } = await subirDocumento(eventoId, slot.tipo, files[i])
+      if (doc) onSubido(doc)
+      else errores.push(files.length > 1 ? `${files[i].name}: ${error ?? 'Error al subir'}` : (error ?? 'Error al subir'))
+    }
+    setError(errores.join(' · '))
+    setProgreso(''); setSubiendo(false)
   }
 
   async function eliminar(docId: string) {
@@ -460,7 +473,7 @@ function SlotDocumento({ eventoId, slot, docs, onSubido, onEliminado, extra }: {
         {extra}
         <button onClick={() => fileRef.current?.click()} disabled={subiendo}
           className="text-xs px-3 py-1.5 rounded-xl border-2 border-gray-200 text-gray-600 hover:border-gray-400 font-medium transition-all whitespace-nowrap">
-          {subiendo ? '📤 Subiendo...' : '📤 Subir'}
+          {subiendo ? `📤 Subiendo${progreso ? ` ${progreso}` : ''}...` : multiple ? '📤 Subir archivos' : '📤 Subir'}
         </button>
       </div>
 
@@ -480,8 +493,8 @@ function SlotDocumento({ eventoId, slot, docs, onSubido, onEliminado, extra }: {
       )}
 
       {error && <p className="text-red-500 text-xs mt-2">{error}</p>}
-      <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp" className="hidden"
-        onChange={e => { const f = e.target.files?.[0]; if (f) subir(f); e.target.value = '' }} />
+      <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp" className="hidden" multiple={multiple}
+        onChange={e => { const fs = Array.from(e.target.files ?? []); if (fs.length) subir(fs); e.target.value = '' }} />
     </div>
   )
 }
