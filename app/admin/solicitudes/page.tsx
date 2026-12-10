@@ -262,14 +262,27 @@ function SolicitudesAdminContent() {
   }
 
   async function handleDeleteSolicitud(id: string) {
-    if (!confirm('¿Eliminar esta solicitud? Esta acción no se puede deshacer.')) return
+    const asignados = solicitudes.find(s => s.id === id)?.asignaciones?.length ?? 0
+    if (!confirm(asignados > 0
+      ? `¿Eliminar esta solicitud? También se quitarán del evento los ${asignados} aplicante(s) asignados. Esta acción no se puede deshacer.`
+      : '¿Eliminar esta solicitud? Esta acción no se puede deshacer.')) return
     setDeleting(id)
-    const res = await fetch(`/api/solicitudes/${id}`, { method: 'DELETE' })
-    if (res.ok) {
+    try {
+      let res  = await fetch(`/api/solicitudes/${id}`, { method: 'DELETE' })
+      let data = await res.json().catch(() => ({}))
+      if (res.status === 409 && data.requiereConfirmacion) {
+        if (!confirm(`${data.error}\n\nSi continúas se borrarán también esas marcas de entrada/salida (horas y pago sugerido). ¿Eliminar de todos modos?`)) return
+        res  = await fetch(`/api/solicitudes/${id}?forzar=1`, { method: 'DELETE' })
+        data = await res.json().catch(() => ({}))
+      }
+      if (!res.ok) { alert(data.error ?? `No se pudo eliminar la solicitud (error ${res.status})`); return }
       setSolicitudes(prev => prev.filter(s => s.id !== id))
       if (selected?.id === id) setSelected(null)
+    } catch {
+      alert('Error de conexión al eliminar la solicitud')
+    } finally {
+      setDeleting(null)
     }
-    setDeleting(null)
   }
 
   async function handleCotDecision(cotId: string, estado: 'APROBADA' | 'RECHAZADA') {

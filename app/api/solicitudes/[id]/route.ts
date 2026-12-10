@@ -126,14 +126,21 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   return NextResponse.json(solicitud)
 }
 
-// Eliminar solicitud (solo el solicitante dueño y solo si está PENDIENTE)
-export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
+// Eliminar solicitud (solo el solicitante dueño y solo si está PENDIENTE; el
+// admin en cualquier estado). Al eliminarla se quitan del evento los
+// aplicantes asignados por esta solicitud. Si alguno ya tiene asistencia
+// registrada, se pide confirmación explícita (?forzar=1) porque esas marcas
+// (horas y pago) se borran también.
+export async function DELETE(req: Request, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions)
   if (!session) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
 
   const solicitud = await prisma.solicitud.findUnique({
     where: { id: params.id },
-    select: { solicitanteId: true, estado: true },
+    select: {
+      solicitanteId: true, estado: true,
+      asignaciones: { select: { id: true, _count: { select: { registros: true } } } },
+    },
   })
 
   if (!solicitud) return NextResponse.json({ error: 'No encontrada' }, { status: 404 })
@@ -145,8 +152,22 @@ export async function DELETE(_req: Request, { params }: { params: { id: string }
     return NextResponse.json({ error: 'Solo se pueden eliminar solicitudes pendientes' }, { status: 400 })
   }
 
-  await prisma.solicitud.delete({ where: { id: params.id } })
-  return NextResponse.json({ ok: true })
+  const asignacionIds = solicitud.asignaciones.map(a => a.id)
+  const conAsistencia = solicitud.asignaciones.filter(a => a._count.registros > 0).length
+  const forzar = new URL(req.url).searchParams.get('forzar') === '1'
+  if (conAsistencia > 0 && !forzar) {
+    return NextResponse.json({
+      error: `${conAsistencia} de los ${asignacionIds.length} aplicante(s) asignados ya tienen asistencia registrada.`,
+      requiereConfirmacion: true, asignados: asignacionIds.length, conAsistencia,
+    }, { status: 409 })
+  }
+
+  await prisma.$transaction([
+    prisma.registroAsistencia.deleteMany({ where: { asignacionId: { in: asignacionIds } } }),
+    prisma.asignacionAplicante.deleteMany({ where: { solicitudId: params.id } }),
+    prisma.solicitud.delete({ where: { id: params.id } }),
+  ])
+  return NextResponse.json({ ok: true, aplicantesQuitados: asignacionIds.length })
 }
 
 // Reenviar notificación a admins (solicitante reenvía su solicitud pendiente)
