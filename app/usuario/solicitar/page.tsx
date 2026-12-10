@@ -199,10 +199,18 @@ export default function SolicitarPage() {
   }
 
   async function desasignar(solicitudId: string, asignacionId: string) {
-    const res = await fetch('/api/asignaciones', {
+    const quitar = (forzar: boolean) => fetch('/api/asignaciones', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ asignacionId, solicitudId }),
+      body: JSON.stringify({ asignacionId, solicitudId, forzar }),
     })
+    let res  = await quitar(false)
+    let data = await res.json().catch(() => ({}))
+    if (res.status === 409 && data.requiereConfirmacion &&
+        confirm(`${data.error}\n\nSi lo quitas se borrarán también esas marcas (horas y pago). ¿Quitarlo de todos modos?`)) {
+      res  = await quitar(true)
+      data = await res.json().catch(() => ({}))
+    }
+    if (!res.ok && !(res.status === 409 && data.requiereConfirmacion)) alert(data.error ?? `No se pudo quitar al aplicante (error ${res.status})`)
     if (res.ok) {
       setSolicitudes(prev => prev.map(s => s.id === solicitudId
         ? { ...s, asignaciones: (s.asignaciones ?? []).filter(a => a.id !== asignacionId) } : s))
@@ -238,6 +246,9 @@ export default function SolicitarPage() {
     if (res.ok) {
       setSolicitudes(prev => prev.filter(s => s.id !== id))
       if (expandedId === id) setExpandedId(null)
+    } else {
+      const data = await res.json().catch(() => ({}))
+      alert(data.error ?? `No se pudo eliminar la solicitud (error ${res.status})`)
     }
     setDeletingId(null)
   }

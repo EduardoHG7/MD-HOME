@@ -84,6 +84,7 @@ export default function AplicantesAdminPage() {
   const [showQR, setShowQR] = useState(false)
   const [tarifas, setTarifas] = useState<Tarifa[]>([])
   const [savingTarifa, setSavingTarifa] = useState<string | null>(null) // solicitudId
+  const [quitando, setQuitando] = useState<string | null>(null) // asignacionId
   const [showResetForm, setShowResetForm] = useState(false)
   const [nuevaPassword, setNuevaPassword] = useState('')
   const [savingReset, setSavingReset] = useState(false)
@@ -103,6 +104,36 @@ export default function AplicantesAdminPage() {
       })
     })
   }, [])
+
+  // Quita al aplicante de un evento (borra la asignación). Si ya tiene
+  // asistencia registrada, el servidor pide una segunda confirmación.
+  async function quitarDeEvento(asignacion: Asignacion) {
+    if (!selected) return
+    const aplicanteId = selected.id
+    if (!confirm(`¿Quitar a ${selected.nombreCompleto} del evento "${asignacion.evento.nombre}"?`)) return
+    setQuitando(asignacion.id)
+    try {
+      const quitar = (forzar: boolean) => fetch('/api/asignaciones', {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asignacionId: asignacion.id, solicitudId: asignacion.solicitud?.id, forzar }),
+      })
+      let res  = await quitar(false)
+      let data = await res.json().catch(() => ({}))
+      if (res.status === 409 && data.requiereConfirmacion) {
+        if (!confirm(`${data.error}\n\nSi lo quitas se borrarán también esas marcas de entrada/salida (horas y pago sugerido). ¿Quitarlo de todos modos?`)) return
+        res  = await quitar(true)
+        data = await res.json().catch(() => ({}))
+      }
+      if (!res.ok) { alert(data.error ?? `No se pudo quitar del evento (error ${res.status})`); return }
+      const sinAsignacion = (a: Aplicante) => ({ ...a, asignaciones: a.asignaciones.filter(x => x.id !== asignacion.id) })
+      setAplicantes(prev => prev.map(a => a.id === aplicanteId ? sinAsignacion(a) : a))
+      setSelected(prev => prev && prev.id === aplicanteId ? sinAsignacion(prev) : prev)
+    } catch {
+      alert('Error de conexión al quitar del evento')
+    } finally {
+      setQuitando(null)
+    }
+  }
 
   async function asignarTarifa(solicitudId: string, tipoTarifa: string) {
     setSavingTarifa(solicitudId)
@@ -520,6 +551,10 @@ export default function AplicantesAdminPage() {
                             {totalEvento > 0 && (
                               <p className="text-green-600 font-bold text-sm mt-1">${totalEvento} sugerido</p>
                             )}
+                            <button onClick={() => quitarDeEvento(a)} disabled={quitando === a.id}
+                              className="block ml-auto mt-1.5 text-xs text-red-500 hover:text-red-700 hover:underline disabled:opacity-50">
+                              {quitando === a.id ? 'Quitando...' : '✕ Quitar del evento'}
+                            </button>
                           </div>
                         </div>
 
